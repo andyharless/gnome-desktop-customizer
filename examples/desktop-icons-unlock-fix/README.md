@@ -21,13 +21,34 @@ DING then decides there's no room for icons and doesn't recover when the monitor
 
 On the test machine, every `Not enough space to add icons` in a 30-day window came within a second or two of a screen unlock (`gkr-pam: unlocked login keyring`). It happened on about 30% of unlocks (41 failures in 143 unlocks), which fits a timing race.
 
-To check whether you have the same problem:
+### Second form: zero-width window
 
-```bash
-journalctl --no-pager -o short-iso --since "-30 days" | grep -E 'gkr-pam: unlocked login keyring|DING: Not enough space'
+The same race can end differently. DING starts without a monitor and creates its desktop window **zero pixels wide**. The icons exist but can't be seen, and the only sign in the journal is:
+
+```
+DING: (gjs:NNNN): Gdk-CRITICAL **: gdk_wayland_window_configure: assertion 'width > 0' failed
 ```
 
-If `DING: Not enough space` lines keep appearing right after `unlocked` lines, this fix applies.
+It doesn't log `Not enough space`. On the test machine this form became the common one after a kernel update and reboot, hitting 3 of the first 5 unlocks.
+
+### Direct check: DING's command line
+
+In both forms the extension launches `ding.js` without monitor geometry. A healthy DING process looks like:
+
+```
+gjs .../ding.js -E -P ... -M 0 -D 0:0:1920:1080:1:27:0:0:46:0
+```
+
+A broken one has `-M -1` and no `-D`. This doesn't depend on the exact log wording.
+
+To check whether you have the problem:
+
+```bash
+journalctl --no-pager -o short-iso --since "-30 days" | grep -E "gkr-pam: unlocked login keyring|DING: Not enough space|DING: .*width > 0"
+pgrep -af ding.js   # broken right now if it shows "-M -1" and no "-D"
+```
+
+If DING failure lines keep appearing right after `unlocked` lines, this fix applies.
 
 ## The fix
 
@@ -36,7 +57,7 @@ Restarting the extension brings the icons back without logging out. This folder 
 | File | Install to | Purpose |
 |---|---|---|
 | `bin/restart-desktop-icons` | `~/.local/bin/` | Turns DING off and back on. Run it by hand or from a keyboard shortcut. |
-| `bin/desktop-icons-unlock-watcher` | `~/.local/bin/` | Listens for `org.gnome.ScreenSaver.ActiveChanged(false)` (unlock), waits 4 s, and checks the journal for `Not enough space to add icons` since the unlock. Only if that's there does it run the restart script, up to 3 times. Normal unlocks are left alone, so there's no icon flicker. Each restart is logged with the tag `desktop-icons-watcher`. |
+| `bin/desktop-icons-unlock-watcher` | `~/.local/bin/` | Listens for `org.gnome.ScreenSaver.ActiveChanged(false)` (unlock), waits 4 s, then checks whether DING failed: either `ding.js` is running without `-D` monitor geometry (or isn't running while the extension is enabled), or the journal shows one of the two failure messages since the unlock. Only then does it run the restart script, up to 3 times. Normal unlocks are left alone, so there's no icon flicker. Each restart is logged with the tag `desktop-icons-watcher`. |
 | `autostart/desktop-icons-unlock-watcher.desktop` | `~/.config/autostart/` | Starts the watcher at login. |
 
 ## Install
@@ -83,4 +104,5 @@ Remove the shortcut under Settings → Keyboard → Custom Shortcuts.
 ## Notes
 
 - This is a workaround, not a fix for DING itself. Newer DING releases (on Ubuntu 24.04+) may not have the race.
-- The watcher depends on DING's exact log message. If a DING update changes the wording, the watcher stops finding failures, and the manual shortcut still works.
+- The command-line check depends on how GNOME 42's DING launches `ding.js` (`-D` for each monitor). The log check depends on DING's exact messages. If a DING update changes both, the watcher stops finding failures, but the manual shortcut still works.
+- If you turn the desktop icons extension off yourself, the watcher leaves it off. It only treats a missing `ding.js` as a failure while the extension is enabled.

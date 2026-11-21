@@ -1,13 +1,26 @@
 #!/bin/bash
 # Watches for screen unlock and restarts Desktop Icons NG (DING) only if it
-# failed to place icons ("Not enough space to add icons") after the unlock.
+# failed to show icons after the unlock. Two failure signatures are known:
+#   - "Not enough space to add icons" (no usable monitor; DING gives up)
+#   - "gdk_wayland_window_configure: assertion 'width > 0' failed"
+#     (DING draws into a zero-width window; no other error is logged)
+# It also checks DING's command line directly: a healthy DING is launched with
+# "-D x:y:w:h:..." monitor geometry; a broken one gets "-M -1" and no -D.
 # Started at login via ~/.config/autostart/desktop-icons-unlock-watcher.desktop
 
 RESTART="$HOME/.local/bin/restart-desktop-icons"
 
+ding_has_no_monitor() {
+    local args
+    gnome-extensions info ding@rastersoft.com | grep -q 'State: ENABLED' || return 1
+    args=$(pgrep -af 'ding@rastersoft.com/ding.js') || return 0  # enabled but not running
+    [[ "$args" != *" -D "* ]]
+}
+
 failed_since() {
+    ding_has_no_monitor && return 0
     journalctl --user --no-pager -o cat --since "@$1" 2>/dev/null \
-        | grep -q 'DING: Not enough space to add icons'
+        | grep -qE "DING: (Not enough space to add icons|.*gdk_wayland_window_configure: assertion 'width > 0' failed)"
 }
 
 handle_unlock() {
