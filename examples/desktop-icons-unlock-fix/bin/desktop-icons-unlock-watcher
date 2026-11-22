@@ -6,6 +6,10 @@
 #     (DING draws into a zero-width window; no other error is logged)
 # It also checks DING's command line directly: a healthy DING is launched with
 # "-D x:y:w:h:..." monitor geometry; a broken one gets "-M -1" and no -D.
+# Third failure: DING's shell side misses its window as it maps, so the window
+# acts like a normal app window and stays on one workspace. If smart-auto-move
+# is installed it records exactly such windows (it skips DING's managed one),
+# so a live ("occupied") entry titled "@!..." for class gjs means unclaimed.
 # Started at login via ~/.config/autostart/desktop-icons-unlock-watcher.desktop
 
 RESTART="$HOME/.local/bin/restart-desktop-icons"
@@ -17,15 +21,31 @@ ding_has_no_monitor() {
     [[ "$args" != *" -D "* ]]
 }
 
+ding_window_unclaimed() {
+    dconf read /org/gnome/shell/extensions/smart-auto-move/saved-windows 2>/dev/null |
+    python3 -c '
+import sys, json, ast
+raw = sys.stdin.read().strip()
+if not raw: sys.exit(1)
+try:
+    d = json.loads(ast.literal_eval(raw))
+except Exception:
+    sys.exit(1)
+sys.exit(0 if any(w.get("occupied") and str(w.get("title", "")).startswith("@!")
+                  for w in d.get("gjs", [])) else 1)
+'
+}
+
 failed_since() {
     ding_has_no_monitor && return 0
+    ding_window_unclaimed && return 0
     journalctl --user --no-pager -o cat --since "@$1" 2>/dev/null \
         | grep -qE "DING: (Not enough space to add icons|.*gdk_wayland_window_configure: assertion 'width > 0' failed)"
 }
 
 handle_unlock() {
     local t=$(( $(date +%s) - 2 ))
-    sleep 4
+    sleep 6   # smart-auto-move needs ~2.5 s startup + 1 s save after unlock
     for attempt in 1 2 3; do
         failed_since "$t" || return 0
         logger -t desktop-icons-watcher "icons lost after unlock; restarting DING (attempt $attempt)"

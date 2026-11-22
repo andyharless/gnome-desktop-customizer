@@ -41,6 +41,18 @@ gjs .../ding.js -E -P ... -M 0 -D 0:0:1920:1080:1:27:0:0:46:0
 
 A broken one has `-M -1` and no `-D`. This doesn't depend on the exact log wording.
 
+### Third form: icons on only one workspace
+
+On Wayland, the DING window isn't actually pinned to all workspaces. DING's shell-side code (`emulateX11WindowType.js`) claims the window when it maps, hides it from the taskbar, and moves it to each workspace you switch to. If a restart around unlock misses that claim, DING starts normally, with full `-D` geometry and nothing in the log, but its window acts like an ordinary app window and stays on one workspace. A clean restart later fixes it.
+
+The only outside sign found so far comes from the **smart-auto-move** extension. It records ordinary windows and skips DING's managed window, so an unclaimed DING window shows up there as a live entry:
+
+```bash
+dconf read /org/gnome/shell/extensions/smart-auto-move/saved-windows   # look for "gjs": [{"title":"@!0,0;BDHF", ..., "occupied":true}]
+```
+
+`occupied: true` means unclaimed. A properly managed DING window keeps that entry at `occupied: false`. Without smart-auto-move installed, the watcher can't detect this form, but the manual shortcut still fixes it.
+
 To check whether you have the problem:
 
 ```bash
@@ -57,7 +69,7 @@ Restarting the extension brings the icons back without logging out. This folder 
 | File | Install to | Purpose |
 |---|---|---|
 | `bin/restart-desktop-icons` | `~/.local/bin/` | Turns DING off and back on. Run it by hand or from a keyboard shortcut. |
-| `bin/desktop-icons-unlock-watcher` | `~/.local/bin/` | Listens for `org.gnome.ScreenSaver.ActiveChanged(false)` (unlock), waits 4 s, then checks whether DING failed: either `ding.js` is running without `-D` monitor geometry (or isn't running while the extension is enabled), or the journal shows one of the two failure messages since the unlock. Only then does it run the restart script, up to 3 times. Normal unlocks are left alone, so there's no icon flicker. Each restart is logged with the tag `desktop-icons-watcher`. |
+| `bin/desktop-icons-unlock-watcher` | `~/.local/bin/` | Listens for `org.gnome.ScreenSaver.ActiveChanged(false)` (unlock), waits 6 s (so smart-auto-move can start and save), then checks whether DING failed in any of three ways: `ding.js` is running without `-D` monitor geometry (or isn't running while the extension is enabled); smart-auto-move shows an unclaimed DING window; or the journal shows one of the two failure messages since the unlock. Only then does it run the restart script, up to 3 times. Normal unlocks are left alone, so there's no icon flicker. Each restart is logged with the tag `desktop-icons-watcher`. |
 | `autostart/desktop-icons-unlock-watcher.desktop` | `~/.config/autostart/` | Starts the watcher at login. |
 
 ## Install
