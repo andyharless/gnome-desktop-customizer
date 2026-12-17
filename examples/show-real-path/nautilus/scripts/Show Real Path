@@ -1,0 +1,31 @@
+#!/bin/bash
+# Nautilus/DING script: shows the fully resolved path (symlinks followed, like
+# `realpath`) of each selected item, with a button to copy it. Appears under
+# right-click -> Scripts on desktop icons (DING) and in Files.
+# Files also has the "Show Real Path" extension
+# (~/.local/share/nautilus-python/extensions/show_realpath.py) for folders.
+
+# DING passes selected paths as arguments; Files sets this variable.
+if [ $# -eq 0 ] && [ -n "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" ]; then
+    mapfile -t args <<<"${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS%$'\n'}"
+    set -- "${args[@]}"
+fi
+[ $# -gt 0 ] || exit 0
+
+text= reals=
+for shown in "$@"; do
+    real=$(realpath -- "$shown" 2>/dev/null) || real="$shown (broken link)"
+    reals+="${reals:+$'\n'}$real"
+    if [ "$real" = "$shown" ]; then
+        text+="${text:+$'\n\n'}$real"
+    else
+        text+="${text:+$'\n\n'}$real"$'\n'"(opened as $shown)"
+    fi
+done
+
+choice=$(zenity --info --no-markup --title="Real Path" --width=500 \
+                --text="$text" --ok-label="Close" --extra-button="Copy")
+if [ "$choice" = "Copy" ]; then
+    printf '%s' "$reals" | wl-copy 2>/dev/null ||
+        printf '%s' "$reals" | xclip -selection clipboard 2>/dev/null
+fi
